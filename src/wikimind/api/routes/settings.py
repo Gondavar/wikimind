@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import structlog
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+log = structlog.get_logger()
 from sqlmodel import func, select
 
 from wikimind._datetime import utcnow_naive
@@ -171,7 +174,18 @@ async def get_all_settings(
     providers = {}
     for p in Provider:
         has_system_key = bool(get_api_key(p.value))
-        has_user_key = bool(await get_user_api_key(session, user_id, p)) if not has_system_key else False
+        if not has_system_key:
+            user_key = await get_user_api_key(session, user_id, p)
+            has_user_key = bool(user_key)
+            if p in (Provider.OPENAI, Provider.GOOGLE):
+                log.info(
+                    "byok_check",
+                    provider=p.value,
+                    user_id=user_id,
+                    has_user_key=has_user_key,
+                )
+        else:
+            has_user_key = False
         config_enabled = getattr(settings.llm, p.value).enabled
         providers[p.value] = ProviderDetail(
             enabled=config_enabled or has_user_key,
